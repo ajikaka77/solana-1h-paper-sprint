@@ -39,20 +39,28 @@ function pushBar(symbol: string, o: number, c: number): void {
   if (s.closes.length > LOOKBACK) s.closes.shift();
 }
 
-function zScore(s: Series): number | null {
-  if (s.closes.length < LOOKBACK) return null;
+/** Compute rolling mean and population standard deviation for a window of closes. */
+function rollingMeanStdDev(values: number[]): { mean: number; sd: number } | null {
+  if (values.length === 0) return null;
   let mean = 0;
-  for (const x of s.closes) mean += x;
-  mean /= LOOKBACK;
+  for (const x of values) mean += x;
+  mean /= values.length;
   let variance = 0;
-  for (const x of s.closes) {
+  for (const x of values) {
     const d = x - mean;
     variance += d * d;
   }
-  variance /= LOOKBACK;
+  variance /= values.length;
   const sd = Math.sqrt(variance);
   if (sd === 0) return null;
-  return (s.close - mean) / sd;
+  return { mean, sd };
+}
+
+function zScore(s: Series): number | null {
+  if (s.closes.length < LOOKBACK) return null;
+  const stats = rollingMeanStdDev(s.closes);
+  if (stats === null) return null;
+  return (s.close - stats.mean) / stats.sd;
 }
 
 function isWashoutDip(s: Series): boolean {
@@ -62,6 +70,27 @@ function isWashoutDip(s: Series): boolean {
   const z = zScore(s);
   if (z === null) return false;
   return z <= -DIP_K;
+}
+
+/** Exit held positions that hit take-profit or stop-loss on this batch's fresh bars. */
+function collectExitOrders(state: BarsState, fresh: Set<string>): SellInput[] {
+  const sells: SellInput[] = [];
+  for (const [symbol, held] of state.positions) {
+    // Only evaluate symbols with a fresh bar this batch (no stale-bar decisions).
+    if (!fresh.has(symbol)) continue;
+    const value = state.value(symbol, held.qty);
+    const takeProfit = value * TAKE_PROFIT_DEN >= held.cost * TAKE_PROFIT_NUM;
+    const stopLoss = value * STOP_LOSS_DEN <= held.cost * STOP_LOSS_NUM;
+    if (takeProfit || stopLoss) {
+      sells.push({
+        side: 'sell',
+        symbol,
+        qty: held.qty,
+        max_slippage_bps: MAX_SLIPPAGE_BPS,
+      });
+    }
+  }
+  return sells;
 }
 
 // ------------------------------------------------------------------ the bot
@@ -78,23 +107,8 @@ await runBars({
     const minNotional = BigInt(fees.min_notional_quote_units);
     const maxOrders = caps.max_orders_per_bar;
 
-    // 2. Exit checks first: take-profit / stop-loss on held positions.
-    const sells: SellInput[] = [];
-    for (const [symbol, held] of state.positions) {
-      // Only evaluate symbols with a fresh bar this batch.
-      if (!fresh.has(symbol)) continue;
-      const value = state.value(symbol, held.qty);
-      const takeProfit = value * TAKE_PROFIT_DEN >= held.cost * TAKE_PROFIT_NUM;
-      const stopLoss = value * STOP_LOSS_DEN <= held.cost * STOP_LOSS_NUM;
-      if (takeProfit || stopLoss) {
-        sells.push({
-          side: 'sell',
-          symbol,
-          qty: held.qty,
-          max_slippage_bps: MAX_SLIPPAGE_BPS,
-        });
-      }
-    }
+    // 2. Exit checks first: free capital/risk before considering new entries.
+    const sells = collectExitOrders(state, fresh);
 
     // 3. Entries: deepest washout dip first among symbols not currently held.
     const candidates: { symbol: string; z: number }[] = [];
