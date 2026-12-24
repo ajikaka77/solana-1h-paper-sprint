@@ -11,7 +11,7 @@ const LOOKBACK = 6;             // rolling window (bars) for mean/stdev baseline
 const DIP_K = 2.0;              // close must be this many stdev below the rolling mean
 const DOWN_BAR_RATIO = 0.996;   // and the bar must be a real down bar: close < open * 0.996
 const MAX_SLIPPAGE_BPS = 500;   // 5% slippage cap (bounds move + impact)
-const TAKE_PROFIT_NUM = 106n;   // sell when value * 100 >= cost * 106  (+6%)
+const TAKE_PROFIT_NUM = 105n;   // sell when value * 100 >= cost * 105  (+5%)
 const TAKE_PROFIT_DEN = 100n;
 const STOP_LOSS_NUM = 965n;     // sell when value * 1000 <= cost * 965 (-3.5%)
 const STOP_LOSS_DEN = 1000n;
